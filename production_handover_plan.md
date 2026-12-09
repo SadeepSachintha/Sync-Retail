@@ -19,7 +19,7 @@ graph TD
         Cloud_API <--> Cloud_DB[(Neon: Serverless PostgreSQL DB)]
     end
 
-    Local_Registers -- Sync over HTTPS + API Key auth --> Cloud_API
+    Local_Registers -- Sync over HTTPS + Bearer/HMAC-SHA256 --> Cloud_API
 ```
 
 ### A. Central Cloud Database: Neon (Serverless PostgreSQL)
@@ -84,13 +84,13 @@ ADMIN_API_KEY=<GENERATE_WITH_OPENSSL_RAND_HEX_32>
 
 1. **Deploy Neon Instance**: Create the database instance and retrieve the credentials.
 2. **First-time Deployment Boot**: When the Cloud Server container launches on Render, it executes `initDb()` on startup:
-   - Connects to Postgres.
-   - Runs table schemas dynamically (`products`, `sales`, `sale_items`).
-   - If products are empty, seeds the core catalog list.
+   - Connects to Postgres (strict TLS `sslmode=require`).
+   - Runs table schemas dynamically (`terminals`, `sync_nonces`, `products`, `sales`, `sale_items`).
+   - Registers configured terminal credentials and seeds the core catalog list if products are empty.
 3. **Register Boot**: When the Local POS server starts, it initializes its local SQLite schema:
-   - Creates `products`, `sales`, `sale_items`, and `register_shifts` tables.
-   - Seeds its local catalog.
-   - Performs a synchronization handshake to fetch the latest catalog prices and names from the cloud server.
+   - Creates `users`, `products`, `sales`, `sale_items`, `register_shifts`, and tamper-evident `audit_logs` tables (with `UPDATE`/`DELETE` abort triggers).
+   - Seeds Argon2id-hashed operator PINs and the local catalog.
+   - Performs a signed synchronization handshake to fetch the latest catalog prices and names from the cloud server.
 
 ---
 
@@ -128,7 +128,7 @@ To safeguard transactional API endpoints in public cloud deployments, implement 
 - **Rebuilding Terminal**: If terminal hardware fails:
   1. Replace the PC.
   2. Install Node, clone the POS register code, and run `npm run install-all` (or `npm install` inside `local-pos/`).
-  3. Restore `.env` with the terminal's `REGISTER_ID`, `CLOUD_SERVER_URL`, `REGISTER_API_KEY`, and `LOCAL_DB_KEY`.
+  3. Restore `.env` with the terminal's `TENANT_ID`, `STORE_ID`, `REGISTER_ID`, `CLOUD_SERVER_URL`, `REGISTER_API_KEY`, `SYNC_HMAC_SECRET`, `LOCAL_DB_KEY`, and `POS_MANAGER_PIN`.
   4. Start the service. It will pull the entire product catalog from the cloud server and initialize a fresh SQLite file.
 
 ### B. Cloud Database (Postgres)

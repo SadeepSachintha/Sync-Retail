@@ -44,6 +44,8 @@ graph TD
 ```
 
 ### Database Schema Blueprints
+> **Current Implementation Note:** Baseline `tenant_id` and `store_id` scoping—along with the `terminals` table, `sync_nonces` replay protection, and per-terminal Bearer + HMAC-SHA256 verification—are already implemented in `cloud-server/auth.js` and `cloud-server/db.js`. The schema below illustrates the full multi-tenant SaaS expansion with self-serve `tenants` and `outlets` tables.
+
 Every data table incorporates a `tenant_id` and `outlet_id` to ensure strict query mapping:
 
 ```sql

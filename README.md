@@ -40,8 +40,8 @@ This project is enhanced with enterprise-grade register drawers, printer formatt
     - Replicates catalog modifications using vector timestamp checks. Register clients request only products updated since the maximum local catalog version, reducing network transfer overhead.
 11. **Predictive AI Restock Alerts (FastAPI ML forecasting)**:
     - Bridges cloud inventory aggregates with a FastAPI forecasting regressor model. Displays glowing restock indicator status badges (*Safety Alert*, *Reorder Suggested*, *Healthy*) and dynamically draws SVG line charts showing 14-day forecasts.
-12. **Local Database Encryption (AES-256-CBC)**:
-    - Encrypts sales figures, payment methods, cart items, and shift float variables at rest in SQLite using randomly generated Initialization Vectors (IV).
+12. **Local Database Authenticated Encryption (AES-256-GCM + AAD)**:
+    - Encrypts sales figures, payment methods, cart items, and shift float variables at rest in SQLite using AES-256-GCM with unique 96-bit IVs, per-column/row AAD, and HKDF-SHA256 subkeys derived from OS Keychain or `LOCAL_DB_KEY` (fail-closed on tampering).
 13. **Cross-Tab Settings Broadcast (HTML5 BroadcastChannel)**:
     - Automatically synchronizes adjustments made in setting tabs (VAT tax rate slider, synthesizer waveform selections), active register shifts, and network toggles across all open register browser tabs.
 14. **SQLite Database Auto-Purge & Compaction**:
@@ -52,6 +52,13 @@ This project is enhanced with enterprise-grade register drawers, printer formatt
     - Performs database health checks via `PRAGMA integrity_check` on boot. If corruption is found, it isolates the corrupt database and initializes a fresh database synced from the Cloud to prevent cashier downtime.
 17. **Sound Synthesizer Audio Customizer**:
     - Provides sliders to configure synthesizer pitch, volume, and playback durations, broadcasting adjustments instantly to all active tabs.
+18. **Role-Based POS Operator Auth (Argon2id + Lockout)**:
+    - Enforces Cashier and Manager PIN authentication hashed with Argon2id (64 MiB, 3 passes; scrypt fallback on older Node runtimes), 5-attempt lockout (5 min), and signed 8-hour session tokens.
+19. **Tamper-Evident Offline Audit Log**:
+    - Records local terminal actions in an append-only, SHA-256 hash-chained, HMAC-authenticated `audit_logs` table protected by SQLite `UPDATE`/`DELETE` abort triggers.
+20. **Per-Terminal Signed Cloud Sync & Tenant Isolation**:
+    - Authenticates `/api/sync/*` requests with per-terminal Bearer tokens, HMAC-SHA256 request signatures (`X-Sync-Signature`), ±5m timestamps (`X-Sync-Timestamp`), and single-use nonces (`X-Sync-Nonce`), scoped strictly to each terminal's `tenant_id` and `store_id`.
+    - Protects Cloud Admin dashboard/API endpoints with `ADMIN_API_KEY`.
 
 ---
 
@@ -60,18 +67,18 @@ This project is enhanced with enterprise-grade register drawers, printer formatt
 ```mermaid
 graph TD
     subgraph Local POS Client [port 3000]
-        POS_UI[HTML/CSS/JS Glassmorphic POS] <--> POS_API[Express.js Server]
-        POS_API <--> Local_DB[(SQLite Database - AES Encrypted at Rest)]
-        POS_API -- Sync Loop (5s) --> Sync_Manager[Sync Manager]
+        POS_UI[HTML/CSS/JS Glassmorphic POS] <--> POS_API[Express.js Server + Argon2id RBAC]
+        POS_API <--> Local_DB[(SQLite - AES-256-GCM + Audit Chain)]
+        POS_API -- Sync Loop (5s) --> Sync_Manager[Signed Sync Manager]
     end
 
     subgraph Central Cloud [port 4000]
-        Cloud_API[Express.js Cloud Server] <--> Cloud_DB[(Postgres DB / SQLite Fallback)]
+        Cloud_API[Express.js Cloud Server + HMAC/Tenant Auth] <--> Cloud_DB[(Postgres DB / SQLite Fallback)]
         Cloud_Dashboard[HTML/CSS/JS Admin Dashboard] <--> Cloud_API
     end
 
-    Sync_Manager -- Sync Sales & Catalog --> Cloud_API
-    Cloud_API -- WebSocket Push --> Cloud_Dashboard
+    Sync_Manager -- Bearer + HMAC-SHA256 Sync --> Cloud_API
+    Cloud_API -- Authenticated WebSocket Push --> Cloud_Dashboard
 ```
 
 ---
@@ -80,19 +87,25 @@ graph TD
 
 ```text
 ├── local-pos/               # Local register instance application
-│   ├── data/                # SQLite database persistence
+│   ├── data/                # SQLite database persistence (gitignored)
 │   ├── public/              # POS Frontend assets (glassmorphic theme)
-│   ├── db.js                # SQLite schema (shifts, sales, products)
-│   ├── crypto.js            # Cryptographic module for column-level encryption
+│   ├── auth.js              # Argon2id PIN hashing, RBAC, lockout & sessions
+│   ├── auditLog.js          # Hash-chained, HMAC-authenticated audit log
+│   ├── crypto.js            # AES-256-GCM + AAD & HKDF-SHA256 encryption module
+│   ├── db.js                # SQLite schema (users, shifts, sales, products, audit_logs)
+│   ├── syncSigner.js        # Per-terminal Bearer + HMAC-SHA256 sync header signer
 │   ├── server.js            # Express API & shift/sync manager endpoints
-│   └── Dockerfile           # Docker image setup
+│   ├── .env.example         # Local POS environment variable template
+│   └── Dockerfile           # Hardened node:24-slim non-root container setup
 │
 ├── cloud-server/            # Central database aggregator
-│   ├── data/                # Fallback SQLite db storage
+│   ├── data/                # Fallback SQLite db storage (gitignored)
 │   ├── public/              # Admin reporting dashboard
-│   ├── db.js                # Postgres DB wrapper with SQLite fallback
-│   ├── server.js            # Ingestion endpoints & admin analytics
-│   └── Dockerfile           # Docker image setup
+│   ├── auth.js              # Terminal Bearer/HMAC/replay verification & Admin API auth
+│   ├── db.js                # Postgres DB wrapper (strict TLS) with SQLite dev fallback
+│   ├── server.js            # Ingestion endpoints, WebSocket push & admin analytics
+│   ├── .env.example         # Cloud server environment variable template
+│   └── Dockerfile           # Hardened node:24-slim non-root container setup
 │
 ├── scripts/
 │   ├── test-sync.js         # E2E sync and shift gate verification test
@@ -102,12 +115,13 @@ graph TD
 │   ├── test-compaction.js   # SQLite storage auto-purge & vacuum compiler
 │   ├── test-currency.js     # Multi-currency conversion & exchange calculator validator
 │   ├── test-watchdog.js     # Database corruption diagnostics and self-healing validator
-│   └── test-synth.js        # Sound synthesizer DOM configuration auditor
+│   ├── test-synth.js        # Sound synthesizer DOM configuration auditor
+│   └── test-security.js     # Full security audit (GCM/AAD, Argon2id, HMAC, replay, tenant isolation)
 │
-├── docker-compose.yml       # Orchestrates local client, cloud server, and DB
-├── .gitignore               # Excludes node_modules, logs, env, and OS files
+├── docker-compose.yml       # Orchestrates local client, cloud server, and Postgres DB
+├── .gitignore               # Excludes node_modules, sqlite dbs, logs, env, and credential files
 ├── package.json             # Workspace-level helper scripts
-├── production_handover_plan.md # Handover architecture and disaster recovery strategies
+├── production_handover_plan.md # Handover architecture, security protocol & disaster recovery
 └── saas_tenant_architecture.md # SaaS Multi-Tenant & Multi-Outlet Architecture Guide
 ```
 
@@ -137,6 +151,15 @@ npm run local-pos:start
 ### 4. Open Interfaces
 - **POS Register Client**: [http://localhost:3000](http://localhost:3000)
 - **Cloud Central Dashboard**: [http://localhost:4000](http://localhost:4000)
+
+> **Local Dev Credentials:** When running outside `NODE_ENV=production`, the servers automatically generate a gitignored `.dev-sync-credentials.json` (mode `0600`) in the workspace root containing random `registerApiKey`, `syncHmacSecret`, `adminApiKey`, `posManagerPin`, and `posCashierPin` values. For production or Docker Compose, copy [local-pos/.env.example](local-pos/.env.example) and [cloud-server/.env.example](cloud-server/.env.example) and generate 32-byte secrets with `openssl rand -hex 32`.
+
+### Docker Compose Execution
+Create a root `.env` with `POSTGRES_PASSWORD`, `REGISTER_API_KEY`, `SYNC_HMAC_SECRET`, `ADMIN_API_KEY`, `LOCAL_DB_KEY`, and `POS_MANAGER_PIN`, then run:
+```bash
+npm run docker:up
+```
+Both containers build from hardened `node:24-slim` images running as the non-root `node` user and bind to `127.0.0.1` by default.
 
 ---
 
@@ -201,6 +224,14 @@ Simulates database corruption by injecting garbage bytes, restarts the server, a
 Validates the presence of synth pitch, volume, duration controls, and test triggers inside the HTML client:
 ```bash
 node scripts/test-synth.js
+```
+
+### 9. Comprehensive Security Audit & Verification Suite
+Validates AES-256-GCM + AAD encryption, Argon2id PIN hashing and lockout, tamper-evident audit log chains, Neon TLS enforcement, Bearer/HMAC/replay sync protection, tenant isolation, and client bundle secret scanning:
+```bash
+cd local-pos
+NODE_PATH=node_modules node ../scripts/test-security.js
+# Windows PowerShell: $env:NODE_PATH="node_modules"; node ../scripts/test-security.js
 ```
 
 ---
