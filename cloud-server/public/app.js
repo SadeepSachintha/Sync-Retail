@@ -1,3 +1,39 @@
+// Admin API Key session state (stored in sessionStorage only, never hardcoded)
+const ADMIN_TOKEN_KEY = 'sync_retail_admin_token';
+let adminToken = sessionStorage.getItem(ADMIN_TOKEN_KEY) || '';
+let catalogProducts = [];
+
+function showAdminAuthModal(errorMessage = '') {
+  const modal = document.getElementById('admin-auth-modal');
+  const errEl = document.getElementById('admin-auth-error');
+  if (errEl) {
+    errEl.innerText = errorMessage;
+    errEl.style.display = errorMessage ? 'block' : 'none';
+  }
+  if (modal) modal.classList.add('active');
+}
+
+function hideAdminAuthModal() {
+  const modal = document.getElementById('admin-auth-modal');
+  const errEl = document.getElementById('admin-auth-error');
+  if (errEl) errEl.style.display = 'none';
+  if (modal) modal.classList.remove('active');
+}
+
+async function adminFetch(url, options = {}) {
+  const headers = { ...(options.headers || {}) };
+  if (adminToken) {
+    headers['Authorization'] = `Bearer ${adminToken}`;
+  }
+  const res = await fetch(url, { ...options, headers });
+  if (res.status === 401) {
+    adminToken = '';
+    sessionStorage.removeItem(ADMIN_TOKEN_KEY);
+    showAdminAuthModal('Admin API key required or invalid.');
+  }
+  return res;
+}
+
 // DOM Elements
 const statRevenue = document.getElementById('stat-revenue');
 const statRegisters = document.getElementById('stat-registers');
@@ -34,8 +70,9 @@ function formatCurrency(amount) {
 
 // Fetch KPI statistics and product sales
 async function fetchStats() {
+  if (!adminToken) return;
   try {
-    const res = await fetch('/api/admin/stats');
+    const res = await adminFetch('/api/admin/stats');
     if (!res.ok) throw new Error('Failed to fetch statistics');
     const data = await res.json();
 
@@ -58,10 +95,12 @@ async function fetchStats() {
 
 // Fetch product catalog listing
 async function fetchCatalog() {
+  if (!adminToken) return;
   try {
-    const res = await fetch('/api/sync/catalog');
+    const res = await adminFetch('/api/admin/catalog');
     if (!res.ok) throw new Error('Failed to fetch catalog');
     const products = await res.json();
+    catalogProducts = products;
 
     catalogTableBody.innerHTML = products.map(p => {
       // Evaluate safety indicators
@@ -87,7 +126,7 @@ async function fetchCatalog() {
           <td>${p.stock_quantity} units</td>
           <td><span class="safety-badge ${badgeClass}">${badgeText}</span></td>
           <td>
-            <button class="action-link" onclick="event.stopPropagation(); openEditModal(${p.id}, '${escapeHTML(p.name)}', '${escapeHTML(p.sku)}', ${p.price}, ${p.stock_quantity})">
+            <button type="button" class="action-link edit-product-btn" data-product-id="${p.id}">
               Edit
             </button>
           </td>
@@ -140,8 +179,9 @@ function renderSaleRowHtml(s, flash = false) {
 
 // Fetch detailed sales logs and calculate sync latency (delay)
 async function fetchSales() {
+  if (!adminToken) return;
   try {
-    const res = await fetch('/api/admin/sales');
+    const res = await adminFetch('/api/admin/sales');
     if (!res.ok) throw new Error('Failed to fetch sales log');
     const sales = await res.json();
 
@@ -180,9 +220,19 @@ const forecastTableBody = document.getElementById('forecast-table-body');
 
 // Catalog table row click delegation
 catalogTableBody.addEventListener('click', (e) => {
+  const editBtn = e.target.closest('.edit-product-btn');
+  if (editBtn) {
+    e.stopPropagation();
+    const editId = parseInt(editBtn.getAttribute('data-product-id'), 10);
+    const prod = catalogProducts.find(p => p.id === editId);
+    if (prod) {
+      openEditModal(prod.id, prod.name, prod.sku, prod.price, prod.stock_quantity);
+    }
+    return;
+  }
+
   const tr = e.target.closest('tr');
   if (!tr) return;
-  // Skip trigger if clicking inside the Actions edit button column
   if (e.target.closest('td:last-child')) return;
 
   const productId = tr.getAttribute('data-product-id');
@@ -204,12 +254,12 @@ async function openForecastModal(productId) {
   forecastModal.classList.add('active');
 
   try {
-    const res = await fetch(`/api/admin/products/${productId}/forecast`);
+    const res = await adminFetch(`/api/admin/products/${productId}/forecast`);
     if (!res.ok) throw new Error("Failed to retrieve product forecast.");
     const data = await res.json();
 
     // Find product details from list
-    const prod = products.find(p => p.id === parseInt(productId));
+    const prod = catalogProducts.find(p => p.id === parseInt(productId, 10));
     if (prod) {
       forecastModalProductName.innerText = prod.name;
       forecastModalProductSku.innerText = `SKU: ${prod.sku}`;
@@ -326,7 +376,7 @@ productForm.addEventListener('submit', async (e) => {
   };
 
   try {
-    const res = await fetch('/api/admin/products', {
+    const res = await adminFetch('/api/admin/products', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload)
@@ -381,8 +431,9 @@ function escapeHTML(str) {
 let socketActive = false;
 
 function connectWS() {
+  if (!adminToken) return;
   const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-  const wsUrl = `${protocol}//${window.location.host}`;
+  const wsUrl = `${protocol}//${window.location.host}?token=${encodeURIComponent(adminToken)}`;
   const ws = new WebSocket(wsUrl);
   const statusBadge = document.getElementById('sync-active-badge');
 
@@ -453,16 +504,48 @@ function handlePushSale(sale) {
   initIcons();
 }
 
+const adminAuthForm = document.getElementById('admin-auth-form');
+const adminApiKeyInput = document.getElementById('admin-api-key-input');
+
+if (adminAuthForm) {
+  adminAuthForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    adminToken = adminApiKeyInput.value.trim();
+    const res = await adminFetch('/api/admin/stats');
+    if (res.ok) {
+      sessionStorage.setItem(ADMIN_TOKEN_KEY, adminToken);
+      adminApiKeyInput.value = '';
+      hideAdminAuthModal();
+      await refreshData();
+      connectWS();
+    } else {
+      adminToken = '';
+      showAdminAuthModal('Invalid Admin API key.');
+    }
+  });
+}
+
 // Initial pull and periodic loop
 async function init() {
-  await refreshData();
-  connectWS();
-  
+  if (adminToken) {
+    const probe = await adminFetch('/api/admin/stats');
+    if (probe.ok) {
+      hideAdminAuthModal();
+      await refreshData();
+      connectWS();
+    } else {
+      showAdminAuthModal('');
+    }
+  } else {
+    showAdminAuthModal('');
+  }
+
   // Poll statistics for real-time dashboards
   setInterval(async () => {
+    if (!adminToken) return;
     await fetchStats();
     await fetchCatalog();
-    
+
     // Only query heavy transaction logs from db if WebSockets connection is down
     if (!socketActive) {
       await fetchSales();

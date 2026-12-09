@@ -5,10 +5,12 @@
 
 const sqlite3 = require('sqlite3');
 const { open } = require('sqlite');
+const fs = require('fs');
 const path = require('path');
 
 const LOCAL_POS_URL = 'http://localhost:3000';
 const DB_FILE_PATH = path.join(__dirname, '..', 'local-pos', 'data', 'local_pos.sqlite');
+const DEV_CREDS_PATH = path.join(__dirname, '..', '.dev-sync-credentials.json');
 
 const GREEN = '\x1b[32m';
 const RED = '\x1b[31m';
@@ -35,21 +37,34 @@ async function runTest() {
   log('==================================================', BLUE);
 
   try {
+    const creds = JSON.parse(fs.readFileSync(DEV_CREDS_PATH, 'utf8'));
+    const loginRes = await fetch(`${LOCAL_POS_URL}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'manager', pin: creds.posManagerPin })
+    });
+    await assert(loginRes.ok, 'POS operator authenticated.');
+    const { token } = await loginRes.json();
+    const authHeaders = {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`
+    };
+
     // 1. Force the database status ONLINE to allow trigger sync
     log('\n1. Setting POS connection to ONLINE...', BLUE);
     await fetch(`${LOCAL_POS_URL}/api/sim-network`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authHeaders,
       body: JSON.stringify({ offline: false })
     });
 
     // Check if shift is open
-    const activeShiftRes = await fetch(`${LOCAL_POS_URL}/api/shifts/active`);
+    const activeShiftRes = await fetch(`${LOCAL_POS_URL}/api/shifts/active`, { headers: authHeaders });
     if (activeShiftRes.status === 404) {
       log('No active shift found. Opening shift with Rs. 10,000 float...', YELLOW);
       await fetch(`${LOCAL_POS_URL}/api/shifts/open`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authHeaders,
         body: JSON.stringify({ opening_float: 10000 })
       });
     }
@@ -58,7 +73,7 @@ async function runTest() {
     log('\n2. Creating a new checkout sale...', BLUE);
     const checkoutRes = await fetch(`${LOCAL_POS_URL}/api/sales`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authHeaders,
       body: JSON.stringify({
         items: [{ productId: 1, name: "Organic Coffee Beans (500g)", price: 150, quantity: 1 }],
         paymentMethod: 'Cash',
@@ -80,7 +95,7 @@ async function runTest() {
 
     // 4. Trigger sync (since we set environment PURGE_THRESHOLD_DAYS=0 on POS server restart, it will trigger immediate delete)
     log('\n4. Triggering POS cloud synchronization...', BLUE);
-    const syncRes = await fetch(`${LOCAL_POS_URL}/api/sync/trigger`, { method: 'POST' });
+    const syncRes = await fetch(`${LOCAL_POS_URL}/api/sync/trigger`, { method: 'POST', headers: authHeaders });
     await assert(syncRes.ok, 'POS sync worker executed.');
 
     // Wait a brief moment for database compaction task to finalize file writing
@@ -98,7 +113,7 @@ async function runTest() {
 
     // 6. Verify sync status logs contain the vacuum notifications
     log('\n6. Checking POS sync dashboard logs...', BLUE);
-    const statusRes = await fetch(`${LOCAL_POS_URL}/api/sync/status`);
+    const statusRes = await fetch(`${LOCAL_POS_URL}/api/sync/status`, { headers: authHeaders });
     const statusData = await statusRes.json();
     const logs = statusData.syncLogs.map(l => l.message);
     

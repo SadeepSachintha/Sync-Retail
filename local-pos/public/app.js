@@ -1,3 +1,55 @@
+// Operator session state (stored in sessionStorage only, never hardcoded)
+const POS_TOKEN_KEY = 'sync_retail_pos_token';
+let posAuthToken = sessionStorage.getItem(POS_TOKEN_KEY) || '';
+let currentOperator = null;
+
+function getPosAuthHeaders(extra = {}) {
+  const headers = { ...extra };
+  if (posAuthToken) {
+    headers['Authorization'] = `Bearer ${posAuthToken}`;
+  }
+  return headers;
+}
+
+function showOperatorAuthModal(errorMessage = '') {
+  const modal = document.getElementById('operator-auth-modal');
+  const errEl = document.getElementById('operator-login-error');
+  const badge = document.getElementById('operator-badge');
+  const lockBtn = document.getElementById('lock-terminal-btn');
+  if (badge) badge.innerText = 'Not Signed In';
+  if (lockBtn) lockBtn.style.display = 'none';
+  if (errEl) {
+    errEl.innerText = errorMessage;
+    errEl.style.display = errorMessage ? 'block' : 'none';
+  }
+  if (modal) modal.classList.add('active');
+}
+
+function hideOperatorAuthModal() {
+  const modal = document.getElementById('operator-auth-modal');
+  const errEl = document.getElementById('operator-login-error');
+  const badge = document.getElementById('operator-badge');
+  const lockBtn = document.getElementById('lock-terminal-btn');
+  if (errEl) errEl.style.display = 'none';
+  if (badge && currentOperator) {
+    badge.innerText = `${currentOperator.username} (${currentOperator.role})`;
+  }
+  if (lockBtn) lockBtn.style.display = 'inline-block';
+  if (modal) modal.classList.remove('active');
+}
+
+async function authFetch(url, options = {}) {
+  const headers = getPosAuthHeaders(options.headers || {});
+  const res = await fetch(url, { ...options, headers });
+  if (res.status === 401) {
+    posAuthToken = '';
+    currentOperator = null;
+    sessionStorage.removeItem(POS_TOKEN_KEY);
+    showOperatorAuthModal('Session expired or authentication required.');
+  }
+  return res;
+}
+
 // State variables
 let products = [];
 let cart = [];
@@ -207,7 +259,7 @@ function getCode39SVG(value) {
 
   return `<svg width="100%" height="65" viewBox="0 0 ${x + 10} 65" xmlns="http://www.w3.org/2000/svg" style="max-width:100%;">
     ${svgPaths}
-    <text x="${(x + 10) / 2}" y="57" font-family="monospace" font-size="10" text-anchor="middle" fill="black" font-weight="bold">${value.toUpperCase()}</text>
+    <text x="${(x + 10) / 2}" y="57" font-family="monospace" font-size="10" text-anchor="middle" fill="black" font-weight="bold">${escapeHTML(value.toUpperCase())}</text>
   </svg>`;
 }
 
@@ -238,8 +290,10 @@ async function fetchProducts() {
 
 // Fetch register shift state on boot
 async function fetchActiveShift() {
+  if (!posAuthToken) return;
   try {
-    const res = await fetch('/api/shifts/active');
+    const res = await authFetch('/api/shifts/active');
+    if (res.status === 401) return;
     const data = await res.json();
     if (res.ok && data.status === 'success') {
       activeShift = data.data;
@@ -264,8 +318,9 @@ async function fetchActiveShift() {
 
 // Fetch sync status and logs
 async function fetchSyncStatus() {
+  if (!posAuthToken) return;
   try {
-    const res = await fetch('/api/sync/status');
+    const res = await authFetch('/api/sync/status');
     if (!res.ok) throw new Error('Failed to fetch sync status');
     const data = await res.json();
     
@@ -300,38 +355,6 @@ async function fetchSyncStatus() {
 
   } catch (error) {
     console.error('Error fetching sync status:', error);
-  }
-}
-
-// Update running active shift drawer statistics on screen
-async function updateShiftDashboardTotals() {
-  if (!activeShift) return;
-  try {
-    // We can fetch expected numbers by querying local transactions
-    // Since we are offline-first, let's query the local state from APIs
-    const res = await fetch('/api/sync/status'); // to check active network
-    // Fetch active shift status by performing a mock closing request or checking sales
-    // We can calculate sums from transactions that are loaded or query shift sales from sqlite
-    // Let's implement expected total calculations directly in the UI or fetch.
-    // For simplicity, we can fetch active totals from a closing check, or compute it locally by loading historical checkouts
-    // Let's calculate expected totals using transaction counts. We can query a temporary calculation
-    // Wait, the client can call a dry-run closing check or we can make a lightweight API to fetch shift totals.
-    // Actually, calling POST /api/shifts/close with a fake cash can return totals, but it writes to the DB.
-    // Let's create a lightweight route or we can just fetch shift statistics!
-    // Since we don't have a separate stats route, let's look: when we close, we call POST /api/shifts/close.
-    // Let's query totals from sqlite database by adding a lightweight calculation.
-    // Wait! Can we calculate shift totals directly by loading local sales?
-    // Since sync is local, we can perform a call or we can calculate it from sales list.
-    // Let's create an endpoint in local-pos/server.js to get active shift totals!
-    // Oh, wait, instead of modifying the server again, let's think: is there an easier way?
-    // Yes! We can query sales locally, but we don't have a GET /api/sales route.
-    // Let's add a quick endpoint `GET /api/shifts/active/totals` in `local-pos/server.js` to return expected cash, card, mobile totals!
-    // That is very clean and avoids frontend math bugs.
-    // Wait, let's check: did we already write `server.js`? Yes. Can we modify it? Yes, we have replace_file_content!
-    // Let's modify `local-pos/server.js` first to add a `GET /api/shifts/active/totals` endpoint, and then fetch it!
-    // Let's do that. This makes the shift dashboard real-time and extremely precise.
-  } catch (e) {
-    console.error("Error updating shift dashboard:", e);
   }
 }
 
@@ -771,7 +794,7 @@ openShiftForm.addEventListener('submit', async (e) => {
   }
 
   try {
-    const res = await fetch('/api/shifts/open', {
+    const res = await authFetch('/api/shifts/open', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ opening_float: floatVal })
@@ -803,7 +826,7 @@ closeShiftForm.addEventListener('submit', async (e) => {
   }
 
   try {
-    const res = await fetch('/api/shifts/close', {
+    const res = await authFetch('/api/shifts/close', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ actual_cash: countedVal })
@@ -835,16 +858,12 @@ closeShiftForm.addEventListener('submit', async (e) => {
 
 // Helper to update active shift stats on screen
 async function updateShiftDashboardTotals() {
-  if (!activeShift) return;
+  if (!activeShift || !posAuthToken) return;
   try {
-    const res = await fetch('/api/shifts/active');
+    const res = await authFetch('/api/shifts/active');
     const data = await res.json();
     if (res.ok && data.status === 'success') {
-      // Perform expected calculations by hitting local database triggers.
-      // Since our close shift endpoint uses aggregation calculations insideSQLite,
-      // we can do a temporary math call to get expected running values!
-      // To run expected shift totals dynamically, let's hit a temporary totals API
-      const totalsRes = await fetch(`/api/shifts/active/totals`);
+      const totalsRes = await authFetch(`/api/shifts/active/totals`);
       if (totalsRes.ok) {
         const totals = await totalsRes.json();
         shiftOpeningFloat.innerText = formatLKR(activeShift.opening_float);
@@ -1021,7 +1040,7 @@ window.addEventListener('afterprint', () => {
 networkToggle.addEventListener('change', async (e) => {
   const offline = e.target.checked;
   try {
-    const res = await fetch('/api/sim-network', {
+    const res = await authFetch('/api/sim-network', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ offline })
@@ -1049,7 +1068,7 @@ syncNowBtn.addEventListener('click', async () => {
   initIcons();
 
   try {
-    const res = await fetch('/api/sync/trigger', { method: 'POST' });
+    const res = await authFetch('/api/sync/trigger', { method: 'POST' });
     const data = await res.json();
     if (res.ok) {
       showToast('Synchronization complete!', 'success');
@@ -1091,7 +1110,7 @@ checkoutBtn.addEventListener('click', async () => {
   checkoutBtn.disabled = true;
 
   try {
-    const res = await fetch('/api/sales', {
+    const res = await authFetch('/api/sales', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -1359,13 +1378,79 @@ window.simulateScanner = function(sku) {
   typeChar();
 };
 
+// Operator authentication form handlers
+const operatorLoginForm = document.getElementById('operator-login-form');
+const operatorUsernameInput = document.getElementById('operator-username-input');
+const operatorPinInput = document.getElementById('operator-pin-input');
+const lockTerminalBtn = document.getElementById('lock-terminal-btn');
+
+if (operatorLoginForm) {
+  operatorLoginForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const username = operatorUsernameInput.value.trim();
+    const pin = operatorPinInput.value;
+    try {
+      const res = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username, pin })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        playPOSSound('error');
+        showOperatorAuthModal(data.error || 'Authentication failed');
+        return;
+      }
+      posAuthToken = data.token;
+      currentOperator = data.operator;
+      sessionStorage.setItem(POS_TOKEN_KEY, posAuthToken);
+      operatorPinInput.value = '';
+      hideOperatorAuthModal();
+      playPOSSound('success');
+      await fetchActiveShift();
+      await fetchSyncStatus();
+    } catch (err) {
+      playPOSSound('error');
+      showOperatorAuthModal('Unable to reach local POS server');
+    }
+  });
+}
+
+if (lockTerminalBtn) {
+  lockTerminalBtn.addEventListener('click', async () => {
+    try {
+      await authFetch('/api/auth/logout', { method: 'POST' });
+    } catch (_) {}
+    posAuthToken = '';
+    currentOperator = null;
+    sessionStorage.removeItem(POS_TOKEN_KEY);
+    showOperatorAuthModal('');
+  });
+}
+
 // Startup
 async function init() {
   await fetchExchangeRates();
-  await fetchActiveShift();
   await fetchProducts();
-  await fetchSyncStatus();
-  
+  if (posAuthToken) {
+    try {
+      const meRes = await authFetch('/api/auth/me');
+      if (meRes.ok) {
+        const meData = await meRes.json();
+        currentOperator = meData.operator;
+        hideOperatorAuthModal();
+        await fetchActiveShift();
+        await fetchSyncStatus();
+      } else {
+        showOperatorAuthModal('');
+      }
+    } catch (_) {
+      showOperatorAuthModal('');
+    }
+  } else {
+    showOperatorAuthModal('');
+  }
+
   setInterval(fetchSyncStatus, 3000);
   initIcons();
 }

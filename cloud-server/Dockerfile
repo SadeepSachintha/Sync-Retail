@@ -1,13 +1,17 @@
-FROM node:20
+FROM node:24-slim
 
 WORKDIR /app
 
-# Install dependencies first for caching
+# Install production dependencies only
 COPY package*.json ./
-RUN npm install
+RUN npm ci --omit=dev
 
 # Copy application source code
 COPY . .
+
+# Ensure data directory exists and run as non-root user
+RUN mkdir -p /app/data && chown -R node:node /app
+USER node
 
 EXPOSE 4000
 

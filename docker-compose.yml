@@ -6,11 +6,11 @@ services:
     container_name: sync_retail_db
     restart: always
     environment:
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres_pass
-      POSTGRES_DB: sync_retail_cloud
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-sync_retail_cloud}
     ports:
-      - "5435:5432" # Use 5435 on host to prevent conflicts with other local PG servers
+      - "127.0.0.1:5435:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     networks:
@@ -21,14 +21,25 @@ services:
     container_name: sync_retail_cloud_server
     restart: always
     ports:
-      - "4000:4000"
+      - "127.0.0.1:4000:4000"
     environment:
       - PORT=4000
+      - HOST=0.0.0.0
+      - NODE_ENV=${NODE_ENV:-production}
       - DB_HOST=db
       - DB_PORT=5432
-      - DB_USER=postgres
-      - DB_PASSWORD=postgres_pass
-      - DB_NAME=sync_retail_cloud
+      - DB_USER=${POSTGRES_USER:-postgres}
+      - DB_PASSWORD=${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      - DB_NAME=${POSTGRES_DB:-sync_retail_cloud}
+      - DB_ALLOW_INSECURE_LOCAL=true
+      - TENANT_ID=${TENANT_ID:-tenant-default}
+      - STORE_ID=${STORE_ID:-store-01}
+      - REGISTER_ID=${REGISTER_ID:-REG-01}
+      - REGISTER_API_KEY=${REGISTER_API_KEY:?Set REGISTER_API_KEY in .env}
+      - SYNC_HMAC_SECRET=${SYNC_HMAC_SECRET:?Set SYNC_HMAC_SECRET in .env}
+      - ADMIN_API_KEY=${ADMIN_API_KEY:?Set ADMIN_API_KEY in .env}
+      - ADMIN_TENANT_ID=${TENANT_ID:-tenant-default}
+      - ADMIN_STORE_ID=${STORE_ID:-store-01}
     depends_on:
       - db
     networks:
@@ -39,11 +50,19 @@ services:
     container_name: sync_retail_local_pos
     restart: always
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     environment:
       - PORT=3000
+      - HOST=0.0.0.0
+      - NODE_ENV=${NODE_ENV:-development}
       - CLOUD_SERVER_URL=http://cloud-server:4000
-      - REGISTER_ID=REG-01
+      - TENANT_ID=${TENANT_ID:-tenant-default}
+      - STORE_ID=${STORE_ID:-store-01}
+      - REGISTER_ID=${REGISTER_ID:-REG-01}
+      - REGISTER_API_KEY=${REGISTER_API_KEY:?Set REGISTER_API_KEY in .env}
+      - SYNC_HMAC_SECRET=${SYNC_HMAC_SECRET:?Set SYNC_HMAC_SECRET in .env}
+      - LOCAL_DB_KEY=${LOCAL_DB_KEY:?Set LOCAL_DB_KEY in .env}
+      - POS_MANAGER_PIN=${POS_MANAGER_PIN:?Set POS_MANAGER_PIN in .env}
     volumes:
       - posdata:/app/data
     depends_on:

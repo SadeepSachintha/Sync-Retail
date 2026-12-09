@@ -3,8 +3,12 @@
  * Verifies that the client requests only changed catalog products using updated_at filters.
  */
 
+const fs = require('fs');
+const path = require('path');
+
 const LOCAL_POS_URL = 'http://localhost:3000';
 const CLOUD_SERVER_URL = 'http://localhost:4000';
+const DEV_CREDS_PATH = path.join(__dirname, '..', '.dev-sync-credentials.json');
 
 const GREEN = '\x1b[32m';
 const RED = '\x1b[31m';
@@ -31,9 +35,37 @@ async function runTest() {
   log('==================================================', BLUE);
 
   try {
+    const creds = JSON.parse(fs.readFileSync(DEV_CREDS_PATH, 'utf8'));
+    const { buildSyncAuthHeaders } = await import('../local-pos/syncSigner.js');
+    const loginRes = await fetch(`${LOCAL_POS_URL}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'manager', pin: creds.posManagerPin })
+    });
+    await assert(loginRes.ok, 'POS operator authenticated.');
+    const { token } = await loginRes.json();
+    const posHeaders = { Authorization: `Bearer ${token}` };
+    const adminHeaders = {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${creds.adminApiKey}`
+    };
+
+    const signedGetCatalog = (url) =>
+      fetch(url, {
+        headers: buildSyncAuthHeaders({
+          method: 'GET',
+          url,
+          registerId: creds.registerId,
+          storeId: creds.storeId,
+          tenantId: creds.tenantId,
+          apiKey: creds.registerApiKey,
+          hmacSecret: creds.syncHmacSecret
+        })
+      });
+
     // 1. Trigger sync to ensure databases are fully aligned
     log('\n1. Alignment handshake: Forcing catalog sync...', BLUE);
-    const syncRes = await fetch(`${LOCAL_POS_URL}/api/sync/trigger`, { method: 'POST' });
+    const syncRes = await fetch(`${LOCAL_POS_URL}/api/sync/trigger`, { method: 'POST', headers: posHeaders });
     await assert(syncRes.ok, 'Sync handshake succeeded.');
 
     // 2. Query Local POS for the maximum updated_at timestamp
@@ -50,7 +82,7 @@ async function runTest() {
 
     // 3. Query Cloud Server with ?since=MAX_TIMESTAMP
     log('\n3. Querying Cloud Catalog with ?since parameter (expecting empty updates)...', BLUE);
-    const cloudIncrementalRes = await fetch(`${CLOUD_SERVER_URL}/api/sync/catalog?since=${encodeURIComponent(maxTimestampStr)}`);
+    const cloudIncrementalRes = await signedGetCatalog(`${CLOUD_SERVER_URL}/api/sync/catalog?since=${encodeURIComponent(maxTimestampStr)}`);
     const cloudIncrementalProducts = await cloudIncrementalRes.json();
     await assert(cloudIncrementalProducts.length === 0, `Replication bandwidth is zero: returned ${cloudIncrementalProducts.length} items (expected 0).`);
 
@@ -62,7 +94,7 @@ async function runTest() {
     
     const updateRes = await fetch(`${CLOUD_SERVER_URL}/api/admin/products`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: adminHeaders,
       body: JSON.stringify({
         id: targetProduct.id,
         name: targetProduct.name,
@@ -77,7 +109,7 @@ async function runTest() {
 
     // 5. Query Cloud Server again with since filter
     log('\n5. Re-querying Cloud Catalog with since filter (expecting exactly 1 modified item)...', BLUE);
-    const cloudIncrementalRes2 = await fetch(`${CLOUD_SERVER_URL}/api/sync/catalog?since=${encodeURIComponent(maxTimestampStr)}`);
+    const cloudIncrementalRes2 = await signedGetCatalog(`${CLOUD_SERVER_URL}/api/sync/catalog?since=${encodeURIComponent(maxTimestampStr)}`);
     const cloudIncrementalProducts2 = await cloudIncrementalRes2.json();
     await assert(cloudIncrementalProducts2.length === 1, `Incremental sync returned exactly ${cloudIncrementalProducts2.length} item.`);
     await assert(cloudIncrementalProducts2[0].id === targetProduct.id, 'Returned item ID matches updated product.');
@@ -85,7 +117,7 @@ async function runTest() {
 
     // 6. Trigger sync on local POS
     log('\n6. Running local sync to pull catalog modifications...', BLUE);
-    const syncRes2 = await fetch(`${LOCAL_POS_URL}/api/sync/trigger`, { method: 'POST' });
+    const syncRes2 = await fetch(`${LOCAL_POS_URL}/api/sync/trigger`, { method: 'POST', headers: posHeaders });
     await assert(syncRes2.ok, 'Sync completed.');
 
     // 7. Verify local database was updated

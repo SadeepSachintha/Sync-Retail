@@ -42,32 +42,40 @@ graph TD
 ## 2. Environment Configurations (.env templates)
 
 ### A. Local POS Register Client Configuration
-Create `.env` inside `local-pos/`:
+Create `.env` inside `local-pos/` (see `local-pos/.env.example`):
 ```ini
 PORT=3000
+HOST=127.0.0.1
+NODE_ENV=production
+TENANT_ID=tenant-default
+STORE_ID=store-01
 REGISTER_ID=REG-01
 CLOUD_SERVER_URL=https://sync-retail-cloud.onrender.com
-# Secure registration key matching cloud-server config
-REGISTER_API_KEY=reg_key_abc123_xyz
-# Secret key used to encrypt the local SQLite database at rest (AES-256-CBC)
-LOCAL_DB_KEY=sync_retail_secret_pos_key_2026
+# Generate unique 32-byte hex keys via: openssl rand -hex 32
+REGISTER_API_KEY=<GENERATE_WITH_OPENSSL_RAND_HEX_32>
+SYNC_HMAC_SECRET=<GENERATE_WITH_OPENSSL_RAND_HEX_32>
+# Secret key used to derive AES-256-GCM + HKDF subkeys (or set LOCAL_DB_KEY_SOURCE=keychain)
+LOCAL_DB_KEY=<GENERATE_WITH_OPENSSL_RAND_HEX_32>
+POS_MANAGER_PIN=<MIN_6_CHAR_MANAGER_PIN>
 ```
 
 ### B. Central Cloud Server Configuration
-Create `.env` inside `cloud-server/`:
+Create `.env` inside `cloud-server/` (see `cloud-server/.env.example`):
 ```ini
 PORT=4000
+HOST=0.0.0.0
 NODE_ENV=production
 
-# Database Connection details (Copy Neon Connection String URI)
-DB_HOST=ep-example-1234.us-east-2.aws.neon.tech
-DB_PORT=5432
-DB_USER=cloud_admin
-DB_PASSWORD=neon_db_secure_password
-DB_NAME=sync_retail_cloud
+# Neon Connection String URI (sslmode=require strictly enforced)
+NEON_DATABASE_URL=postgresql://<user>:<password>@<ep-host>.us-east-2.aws.neon.tech/<db>?sslmode=require
 
-# Security Auth Token for Registers
-REGISTER_API_KEY=reg_key_abc123_xyz
+# Terminal & Admin Security Tokens (generate via: openssl rand -hex 32)
+TENANT_ID=tenant-default
+STORE_ID=store-01
+REGISTER_ID=REG-01
+REGISTER_API_KEY=<GENERATE_WITH_OPENSSL_RAND_HEX_32>
+SYNC_HMAC_SECRET=<GENERATE_WITH_OPENSSL_RAND_HEX_32>
+ADMIN_API_KEY=<GENERATE_WITH_OPENSSL_RAND_HEX_32>
 ```
 
 ---
@@ -90,13 +98,14 @@ REGISTER_API_KEY=reg_key_abc123_xyz
 
 To safeguard transactional API endpoints in public cloud deployments, implement the following filters:
 
-- **HTTPS Traffic**: Enforce SSL connections for all synchronization requests to prevent sniffing of credit card or sale details.
-- **Header Authentication**: The cloud server `/api/sync/sales` and `/api/sync/catalog` endpoints check for an API Key header:
-  `X-Register-API-Key`. Requests missing or matching invalid keys are denied with `401 Unauthorized`.
-- **Transaction Idempotency**: All sales uploaded by registers must carry their local UUIDs. The cloud Postgres server executes duplicate checks before starting transactions to ensure network retries do not result in duplicate ledger entries.
-- **Local SQLite Encryption at Rest**: Encrypt all financial totals, payment methods, transaction item quantities, unit prices, and active shift floats inside the register SQLite database at rest using AES-256-CBC ciphers. Stolen or physically compromised register hardware will not leak store revenue margins or cash drawer float balances.
-- **Database integrity Health Watchdog**: Edge registers automatically audit their local databases on start using `PRAGMA integrity_check`. If corruption is detected, the broken database is isolated to `local_pos.sqlite.corrupted-[timestamp]` to prevent server boot failure. The system recovers by initializing a fresh database and pulling catalog values from the central cloud server.
-- **Dependency & Secret Hygiene**: Both `local-pos` and `cloud-server` lockfiles are audited (`npm audit`) and pinned with security overrides (`tar`, `minimatch`, `sqlite3@^6.0.1`). `.gitignore` excludes `node_modules/` and `.env*` files so credentials and local build artifacts are never committed to version control.
+- **HTTPS Traffic**: Enforce TLS (`https://` for `CLOUD_SERVER_URL` and `sslmode=require` on `NEON_DATABASE_URL`) for all synchronization and database connections.
+- **Per-Terminal Bearer + HMAC-SHA256 & Replay Protection**: Cloud `/api/sync/*` endpoints require `Authorization: Bearer <token>`, `X-Register-Id`, `X-Sync-Timestamp` (±5m window), `X-Sync-Nonce` (single-use tracked in `sync_nonces`), and `X-Sync-Signature` (HMAC-SHA256 over method, URL, timestamp, nonce, and body SHA-256).
+- **Strict Tenant & Store Isolation**: Cloud queries and stock updates scope every batch to the authenticated terminal's `tenant_id` and `store_id` from the `terminals` table, rejecting cross-tenant/cross-store spoofing with `403 Forbidden`.
+- **Transaction Idempotency**: All sales uploaded by registers carry local UUIDs checked per `(id, tenant_id, store_id)`.
+- **Local SQLite Authenticated Encryption (AES-256-GCM + AAD)**: Financial totals, payment methods, line-item quantities, unit prices, and shift floats are encrypted at rest using AES-256-GCM with unique random 96-bit IVs, per-column/row AAD, and HKDF-SHA256 subkeys derived from OS Keychain or `LOCAL_DB_KEY`. Tampering throws `IntegrityError` (fail-closed).
+- **Argon2id Operator Auth & Tamper-Evident Audit Logs**: Cashier/Manager PINs are hashed with Argon2id (64 MiB, 3 passes) with 5-attempt lockout, and offline operations are recorded in an append-only, hash-chained, HMAC-authenticated `audit_logs` table protected by SQLite `UPDATE`/`DELETE` abort triggers.
+- **Database Integrity Health Watchdog**: Edge registers automatically audit their local databases on start using `PRAGMA integrity_check`.
+- **Dependency & Secret Hygiene**: Both `local-pos` and `cloud-server` lockfiles are audited (`npm audit`) and pinned with security overrides (`tar`, `minimatch`, `sqlite3@^6.0.1`). `.gitignore` excludes `node_modules/`, `.env*`, `*.sqlite*`, and local key/credential files.
 
 ---
 

@@ -68,8 +68,10 @@
         </div>
       </div>
 
-      <div class="register-info" style="display: flex; flex-direction: column; gap: 4px; align-items: center; justify-content: center; text-align: center;">
+      <div class="register-info" style="display: flex; flex-direction: column; gap: 6px; align-items: center; justify-content: center; text-align: center;">
         <span id="register-id-display">Register: REG-01</span>
+        <span id="operator-badge" style="font-size: 11px; color: var(--color-primary-light); font-weight: 600;">Not Signed In</span>
+        <button id="lock-terminal-btn" class="btn btn-secondary" style="padding: 4px 10px; font-size: 11px; display: none;">Lock Terminal</button>
         <span style="font-size: 10px; color: var(--text-muted);">Powered by <a href="https://ss-labz.pages.dev/" target="_blank" style="color: var(--color-primary-light); text-decoration: none; font-weight: 600;">SS Labz</a></span>
       </div>
     </aside>
@@ -327,6 +329,31 @@
   <!-- ==========================================================
        MODAL OVERLAYS
        ========================================================== -->
+
+  <!-- Operator PIN Sign-In Modal -->
+  <div class="modal-overlay active" id="operator-auth-modal" style="z-index: 1600; backdrop-filter: blur(16px); background: rgba(8, 9, 14, 0.94);">
+    <div class="modal-card" style="max-width: 380px; text-align: center;">
+      <div style="background: rgba(99,102,241,0.1); color: var(--color-primary); width: 64px; height: 64px; border-radius: 50%; display: flex; align-items: center; justify-content: center; margin: 0 auto 16px;">
+        <i data-lucide="shield-check" style="width: 32px; height: 32px; stroke-width: 2;"></i>
+      </div>
+      <h2 style="font-family: var(--font-family-title); font-size: 22px; margin-bottom: 10px;">Operator Sign-In</h2>
+      <p style="font-size: 13px; color: var(--text-muted); line-height: 1.5; margin-bottom: 20px;">
+        Enter your POS operator username and PIN to unlock this register terminal.
+      </p>
+      <form id="operator-login-form" style="text-align: left;">
+        <div class="form-group">
+          <label for="operator-username-input">Operator Username</label>
+          <input type="text" id="operator-username-input" required placeholder="cashier or manager" autocomplete="username" style="padding: 10px;">
+        </div>
+        <div class="form-group" style="margin-top: 12px;">
+          <label for="operator-pin-input">PIN</label>
+          <input type="password" id="operator-pin-input" required placeholder="Enter PIN" autocomplete="current-password" style="padding: 10px; letter-spacing: 2px;">
+        </div>
+        <p id="operator-login-error" style="display: none; color: var(--color-danger); font-size: 12px; margin-top: 8px;"></p>
+        <button type="submit" class="btn btn-primary btn-block btn-lg" style="margin-top: 16px;">Unlock Register</button>
+      </form>
+    </div>
+  </div>
 
   <!-- Shift Gate Modal: Blocks POS operations until float is input -->
   <div class="modal-overlay active" id="shift-gate-modal" style="z-index: 1500; backdrop-filter: blur(16px); background: rgba(8, 9, 14, 0.9);">

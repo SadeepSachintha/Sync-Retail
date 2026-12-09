@@ -5,10 +5,12 @@
 
 const sqlite3 = require('sqlite3');
 const { open } = require('sqlite');
+const fs = require('fs');
 const path = require('path');
 
 const LOCAL_POS_URL = 'http://localhost:3000';
 const DB_FILE_PATH = path.join(__dirname, '..', 'local-pos', 'data', 'local_pos.sqlite');
+const DEV_CREDS_PATH = path.join(__dirname, '..', '.dev-sync-credentials.json');
 
 const GREEN = '\x1b[32m';
 const RED = '\x1b[31m';
@@ -35,16 +37,29 @@ async function runTest() {
   log('==================================================', BLUE);
 
   try {
+    const creds = JSON.parse(fs.readFileSync(DEV_CREDS_PATH, 'utf8'));
+    const loginRes = await fetch(`${LOCAL_POS_URL}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'manager', pin: creds.posManagerPin })
+    });
+    await assert(loginRes.ok, 'POS operator authenticated.');
+    const { token } = await loginRes.json();
+    const authHeaders = {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`
+    };
+
     // 1. Re-open shift to generate a transaction if not already present
     log('\n1. Creating test encrypted transaction via POS API...', BLUE);
     
     // Check if shift is open
-    const activeShiftRes = await fetch(`${LOCAL_POS_URL}/api/shifts/active`);
+    const activeShiftRes = await fetch(`${LOCAL_POS_URL}/api/shifts/active`, { headers: authHeaders });
     if (activeShiftRes.status === 404) {
       log('No active shift found. Opening shift with Rs. 10,000 float...', YELLOW);
       await fetch(`${LOCAL_POS_URL}/api/shifts/open`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authHeaders,
         body: JSON.stringify({ opening_float: 10000 })
       });
     }
@@ -52,7 +67,7 @@ async function runTest() {
     // Checkout test sale
     const checkoutRes = await fetch(`${LOCAL_POS_URL}/api/sales`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authHeaders,
       body: JSON.stringify({
         items: [{ productId: 1, name: "Organic Coffee Beans (500g)", price: 150, quantity: 2 }],
         paymentMethod: 'Cash',

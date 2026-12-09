@@ -12,6 +12,16 @@ yarn-error.log*
 .env.local
 .env.*.local
 
+# Local runtime databases and secret material
+*.sqlite
+*.sqlite.*
+*.sqlite-*
+*.sqlite3
+*.db
+.pos_master.key
+.pos_key_salt
+.dev-sync-credentials.json
+
 # OS files
 .DS_Store
 Thumbs.db

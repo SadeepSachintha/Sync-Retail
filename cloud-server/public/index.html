@@ -141,6 +141,28 @@
     </div>
   </div>
 
+  <!-- Admin API Key Sign-In Modal -->
+  <div class="modal-overlay active" id="admin-auth-modal" style="z-index: 1600; backdrop-filter: blur(16px); background: rgba(8, 9, 14, 0.94);">
+    <div class="modal-card" style="max-width: 400px;">
+      <div class="modal-header">
+        <h2>Cloud Central Admin Sign-In</h2>
+      </div>
+      <p style="font-size: 13px; color: var(--text-muted); margin-bottom: 16px; line-height: 1.5;">
+        Enter your Cloud Central Admin API key to view tenant analytics and manage catalog inventory.
+      </p>
+      <form id="admin-auth-form">
+        <div class="form-group">
+          <label for="admin-api-key-input">Admin API Key</label>
+          <input type="password" id="admin-api-key-input" required placeholder="Enter Admin API key" autocomplete="off">
+        </div>
+        <p id="admin-auth-error" style="display: none; color: var(--color-danger); font-size: 12px; margin-top: 8px;"></p>
+        <div class="modal-actions" style="margin-top: 20px;">
+          <button type="submit" class="btn btn-primary">Authenticate</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <!-- Product Edit Modal -->
   <div class="modal-overlay" id="product-modal">
     <div class="modal-card">

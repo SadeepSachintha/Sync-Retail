@@ -3,8 +3,27 @@
  * Run this script to verify offline checkout queuing, shift gate security, and cloud reconciliation.
  */
 
+const fs = require('fs');
+const path = require('path');
+
 const LOCAL_POS_URL = 'http://localhost:3000';
 const CLOUD_SERVER_URL = 'http://localhost:4000';
+const DEV_CREDS_PATH = path.join(__dirname, '..', '.dev-sync-credentials.json');
+
+function loadCreds() {
+  return JSON.parse(fs.readFileSync(DEV_CREDS_PATH, 'utf8'));
+}
+
+async function loginPos(creds) {
+  const res = await fetch(`${LOCAL_POS_URL}/api/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: 'manager', pin: creds.posManagerPin })
+  });
+  if (!res.ok) throw new Error(`POS login failed (${res.status})`);
+  const data = await res.json();
+  return data.token;
+}
 
 const GREEN = '\x1b[32m';
 const RED = '\x1b[31m';
@@ -31,12 +50,22 @@ async function runTest() {
   log('==================================================', BLUE);
 
   try {
+    const creds = loadCreds();
+    const posToken = await loginPos(creds);
+    const posHeaders = {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${posToken}`
+    };
+    const adminHeaders = {
+      Authorization: `Bearer ${creds.adminApiKey}`
+    };
+
     // 0. Ensure no shift is open (close active shift if exists)
     log('\n0. Checking for open shift and resetting...', BLUE);
     try {
       const closeRes = await fetch(`${LOCAL_POS_URL}/api/shifts/close`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: posHeaders,
         body: JSON.stringify({ actual_cash: 5000 })
       });
       if (closeRes.ok) {
@@ -48,7 +77,7 @@ async function runTest() {
     log('\n1. Setting POS to ONLINE and verifying shift gate block...', BLUE);
     let netRes = await fetch(`${LOCAL_POS_URL}/api/sim-network`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: posHeaders,
       body: JSON.stringify({ offline: false })
     });
     let netData = await netRes.json();
@@ -65,7 +94,7 @@ async function runTest() {
 
     const blockedRes = await fetch(`${LOCAL_POS_URL}/api/sales`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: posHeaders,
       body: JSON.stringify(salePayload)
     });
     await assert(blockedRes.status === 400, `Checkout blocked before opening shift. (Response code: ${blockedRes.status})`);
@@ -76,7 +105,7 @@ async function runTest() {
     log('\n2. Opening register shift with Rs. 5,000 float...', BLUE);
     const openRes = await fetch(`${LOCAL_POS_URL}/api/shifts/open`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: posHeaders,
       body: JSON.stringify({ opening_float: 5000 })
     });
     const openData = await openRes.json();
@@ -87,7 +116,7 @@ async function runTest() {
     log('\n3. Toggling network connection to OFFLINE...', BLUE);
     netRes = await fetch(`${LOCAL_POS_URL}/api/sim-network`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: posHeaders,
       body: JSON.stringify({ offline: true })
     });
     netData = await netRes.json();
@@ -97,7 +126,7 @@ async function runTest() {
     log('\n4. Creating an offline transaction under active shift...', BLUE);
     const saleRes = await fetch(`${LOCAL_POS_URL}/api/sales`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: posHeaders,
       body: JSON.stringify(salePayload)
     });
     const saleData = await saleRes.json();
@@ -107,13 +136,13 @@ async function runTest() {
     log(`Offline Transaction ID: ${testSaleId}`, YELLOW);
 
     // Verify unsynced queue count incremented
-    let statusRes = await fetch(`${LOCAL_POS_URL}/api/sync/status`);
+    let statusRes = await fetch(`${LOCAL_POS_URL}/api/sync/status`, { headers: posHeaders });
     let statusData = await statusRes.json();
     await assert(statusData.unsyncedCount > 0, `Local queue count incremented. Current queue: ${statusData.unsyncedCount}`);
 
     // 5. Verify cloud server has NOT received the transaction
     log('\n5. Verifying transaction is NOT present on the Cloud database...', BLUE);
-    const cloudSalesRes = await fetch(`${CLOUD_SERVER_URL}/api/admin/sales`);
+    const cloudSalesRes = await fetch(`${CLOUD_SERVER_URL}/api/admin/sales`, { headers: adminHeaders });
     const cloudSales = await cloudSalesRes.json();
     const foundInCloudBefore = cloudSales.some(s => s.id === testSaleId);
     await assert(foundInCloudBefore === false, 'Cloud database correctly does not contain the transaction.');
@@ -122,7 +151,7 @@ async function runTest() {
     log('\n6. Toggling network connection back to ONLINE...', BLUE);
     netRes = await fetch(`${LOCAL_POS_URL}/api/sim-network`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: posHeaders,
       body: JSON.stringify({ offline: false })
     });
     netData = await netRes.json();
@@ -130,18 +159,18 @@ async function runTest() {
 
     // 7. Manually trigger synchronization
     log('\n7. Triggering synchronization worker...', BLUE);
-    const syncRes = await fetch(`${LOCAL_POS_URL}/api/sync/trigger`, { method: 'POST' });
+    const syncRes = await fetch(`${LOCAL_POS_URL}/api/sync/trigger`, { method: 'POST', headers: posHeaders });
     const syncData = await syncRes.json();
     await assert(syncData.success === true, 'Sync request completed successfully.');
 
     // Assert queue is now empty
-    statusRes = await fetch(`${LOCAL_POS_URL}/api/sync/status`);
+    statusRes = await fetch(`${LOCAL_POS_URL}/api/sync/status`, { headers: posHeaders });
     statusData = await statusRes.json();
     await assert(statusData.unsyncedCount === 0, 'Local SQLite queue is empty.');
 
     // 8. Assert transaction is now present in PostgreSQL cloud server
     log('\n8. Verifying transaction has synchronized and exists in Postgres...', BLUE);
-    const cloudSalesResAfter = await fetch(`${CLOUD_SERVER_URL}/api/admin/sales`);
+    const cloudSalesResAfter = await fetch(`${CLOUD_SERVER_URL}/api/admin/sales`, { headers: adminHeaders });
     const cloudSalesAfter = await cloudSalesResAfter.json();
     const syncedSale = cloudSalesAfter.find(s => s.id === testSaleId);
     await assert(syncedSale !== undefined, 'Transaction found in cloud PostgreSQL logs.');
@@ -151,7 +180,7 @@ async function runTest() {
     log('\n9. Closing register shift & auditing cash drawer...', BLUE);
     const closeRes = await fetch(`${LOCAL_POS_URL}/api/shifts/close`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: posHeaders,
       body: JSON.stringify({ actual_cash: 5000 }) // Expected cash is 5000 since card sales do not add cash to drawer
     });
     const closeData = await closeRes.json();
