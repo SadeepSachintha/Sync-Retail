@@ -96,6 +96,7 @@ To safeguard transactional API endpoints in public cloud deployments, implement 
 - **Transaction Idempotency**: All sales uploaded by registers must carry their local UUIDs. The cloud Postgres server executes duplicate checks before starting transactions to ensure network retries do not result in duplicate ledger entries.
 - **Local SQLite Encryption at Rest**: Encrypt all financial totals, payment methods, transaction item quantities, unit prices, and active shift floats inside the register SQLite database at rest using AES-256-CBC ciphers. Stolen or physically compromised register hardware will not leak store revenue margins or cash drawer float balances.
 - **Database integrity Health Watchdog**: Edge registers automatically audit their local databases on start using `PRAGMA integrity_check`. If corruption is detected, the broken database is isolated to `local_pos.sqlite.corrupted-[timestamp]` to prevent server boot failure. The system recovers by initializing a fresh database and pulling catalog values from the central cloud server.
+- **Dependency & Secret Hygiene**: Both `local-pos` and `cloud-server` lockfiles are audited (`npm audit`) and pinned with security overrides (`tar`, `minimatch`, `sqlite3@^6.0.1`). `.gitignore` excludes `node_modules/` and `.env*` files so credentials and local build artifacts are never committed to version control.
 
 ---
 
@@ -117,8 +118,9 @@ To safeguard transactional API endpoints in public cloud deployments, implement 
 - **SQLite Storage Auto-Purge & Compaction**: To prevent edge registers from exhausting storage space, the application automatically purges synced transaction sales older than `PURGE_THRESHOLD_DAYS` (default 30) from SQLite and runs `VACUUM` disk compaction after sync cycles and shift closures.
 - **Rebuilding Terminal**: If terminal hardware fails:
   1. Replace the PC.
-  2. Install Node and clone the POS register code.
-  3. Start the service. It will pull the entire product catalog from the cloud server and initialize a fresh SQLite file.
+  2. Install Node, clone the POS register code, and run `npm run install-all` (or `npm install` inside `local-pos/`).
+  3. Restore `.env` with the terminal's `REGISTER_ID`, `CLOUD_SERVER_URL`, `REGISTER_API_KEY`, and `LOCAL_DB_KEY`.
+  4. Start the service. It will pull the entire product catalog from the cloud server and initialize a fresh SQLite file.
 
 ### B. Cloud Database (Postgres)
 - **Neon Point-in-Time Recovery**: Neon supports automatic hourly backups. In case of database corruption:

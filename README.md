@@ -105,6 +105,7 @@ graph TD
 │   └── test-synth.js        # Sound synthesizer DOM configuration auditor
 │
 ├── docker-compose.yml       # Orchestrates local client, cloud server, and DB
+├── .gitignore               # Excludes node_modules, logs, env, and OS files
 ├── package.json             # Workspace-level helper scripts
 ├── production_handover_plan.md # Handover architecture and disaster recovery strategies
 └── saas_tenant_architecture.md # SaaS Multi-Tenant & Multi-Outlet Architecture Guide
@@ -115,22 +116,22 @@ graph TD
 ## Getting Started (Standalone Host Execution)
 
 ### 1. Install Dependencies
-From the root workspace, run:
+`node_modules/` is excluded from git via `.gitignore`, so install dependencies for both services from the root workspace after cloning:
 ```bash
-npm.cmd run install-all
+npm run install-all
 ```
 
 ### 2. Start Cloud Server
 In a terminal, run:
 ```bash
-npm.cmd run cloud-server:start
+npm run cloud-server:start
 ```
 *The cloud database will automatically fall back to SQLite if PostgreSQL is unavailable.*
 
 ### 3. Start Local POS Server
 In a separate terminal, run:
 ```bash
-npm.cmd run local-pos:start
+npm run local-pos:start
 ```
 
 ### 4. Open Interfaces
@@ -165,14 +166,16 @@ node scripts/test-incremental.js
 Directly audits raw SQLite binary files to assert transaction records are stored as encrypted ciphers that fail numerical parsing:
 ```bash
 cd local-pos
-$env:NODE_PATH="node_modules"; node ../scripts/test-encryption.js
+NODE_PATH=node_modules node ../scripts/test-encryption.js
+# Windows PowerShell: $env:NODE_PATH="node_modules"; node ../scripts/test-encryption.js
 ```
 
 ### 5. SQLite Storage Auto-Purge & Compaction
 Validates that synced transactions older than the threshold are automatically deleted and space reclaimed on disk:
 ```bash
 cd local-pos
-$env:NODE_PATH="node_modules"; node ../scripts/test-compaction.js
+NODE_PATH=node_modules node ../scripts/test-compaction.js
+# Windows PowerShell: $env:NODE_PATH="node_modules"; node ../scripts/test-compaction.js
 ```
 
 ### 6. Multi-Currency Offline Cashier Assistant
@@ -198,4 +201,16 @@ Simulates database corruption by injecting garbage bytes, restarts the server, a
 Validates the presence of synth pitch, volume, duration controls, and test triggers inside the HTML client:
 ```bash
 node scripts/test-synth.js
+```
+
+---
+
+## Dependency Security & Maintenance
+
+Both `local-pos` and `cloud-server` maintain lockfiles audited to **0 known vulnerabilities** (`sqlite3@^6.0.1`, patched transitive Express/WebSocket dependencies, and npm `overrides` for `tar` and `minimatch`).
+
+To verify dependency health at any time:
+```bash
+npm --prefix local-pos audit
+npm --prefix cloud-server audit
 ```
